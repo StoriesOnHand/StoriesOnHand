@@ -8,6 +8,8 @@
   <img alt="Linux AMD64 and ARM64" src="https://img.shields.io/badge/Docker-amd64%20%C2%B7%20arm64-95e3c4">
 </div>
 
+**1.0 · Video management** — [Supported workflows and limits](REPLACEMENT_REVIEW.md) · [Release checks](docs/V1_ACCEPTANCE.md)
+
 [![Discover on desktop with a featured movie, watchlist and library shelf](storiesonhand_web/site/discover.jpg)](storiesonhand_web/site/discover.jpg)
 
 Stories on Hand is a self-hosted video manager for households. Pick a title from the couch, see what’s available and follow each episode through search, download and import. Your media stays on your server.

@@ -15,6 +15,12 @@ def version_key(value):
     major,minor,patch,stage,number=match.groups()
     return (int(major),int(minor),int(patch),0 if stage else 1,{'alpha':0,'beta':1,'rc':2}.get(stage,0),int(number or 0))
 
+def release_stage(value):
+    key=version_key(value)
+    if not key:return 'development'
+    if not key[3]:return str(value).split('-')[1].split('.')[0]
+    return 'stable' if key[0]>=1 else 'beta'
+
 def validate_manifest(value,*,max_entries=60):
     if not isinstance(value,dict) or value.get('channel')!='latest':raise ValueError('Invalid update channel')
     rows=value.get('releases')

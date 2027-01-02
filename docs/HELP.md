@@ -499,4 +499,10 @@ In Pro, open Settings → Quality and review a guide preset. Expand **Test a rel
 
 Full and forced tracks have separate jobs. SubDL can supply a full track but cannot verify forced dialogue. Check the OpenSubtitles connection for forced tracks. A provider outage now reports the failure separately from a search with no matches. Automatic retries for that job respect longer provider delays up to seven days.
 
+### Browsing large import folders
+
 In Wanted, open Import file. Use Next and Previous above the file list to browse large folders, 500 items per page. Opening a folder starts on its first page.
+
+### Moving to 1.0
+
+Keep your downloader and media server connected. Check the request, then transfer progress, then the library entry. A transfer at 100% still needs to finish importing. Review any missing episodes and test subtitle preferences before retiring the previous manager.

@@ -1,5 +1,16 @@
 # Replacement boundaries
 
+## Video management in 1.0
+
+Stories on Hand manages requests, discovery, monitoring, downloads, imports and subtitles for movies, TV and anime. Keep your media server and download clients. Before retiring another manager, compare your workflows with the table below and rehearse the switch with disposable files.
+
+| Area | Tested coverage | Limits |
+| --- | --- | --- |
+| Accounts | App permissions, private requests, delegated actions and visibility remain mandatory. An isolated Jellyfin 12.4.0 account returned the expected folder, playback and download permissions. Removing the identity link stopped the lookup. | Plex title metadata and Emby policy checks use fixtures. They do not certify entire servers. Check playback and age controls in the player separately. |
+| Downloads | Isolated SABnzbd 5.2.0 processed a fictional NZB on a local NNTP fixture. The adapter reported 100%, returned the import path and the file matched all 200,000 expected bytes. Offline qBittorrent checks cover transfer recovery. | The SABnzbd test ends at import handoff. Separate tests exercise library publication. No claim of live provider or tracker availability. |
+| Subtitles | A loopback HTTP fixture checked OpenSubtitles selection and file delivery for both English tracks of one episode, rejecting unrelated language and track variants. Worker tests cover fallback and opt-in verified upgrades without overwriting originals. | Provider availability, account quotas and production credentials require local verification. PGS OCR and speech conversion are bounded. Translation covers pasted SRT excerpts. |
+
+
 ## Video release review
 
 Use the video build for movies, TV and anime.
@@ -93,7 +104,7 @@ library while evaluating automatic imports.
 | Release monitoring | Pick a regional movie release window and per-protocol delays, then check the next eligible time. Test custom scoring and repacks against your own profiles. |
 | Television packs | Confirm canonical numbering in the destination, including combined files and specials. Review ambiguous scene numbering manually. |
 | Bulk changes | Preview the affected titles and their destination or quality settings. A change to the destination for future imports does not relocate existing media. |
-| Subtitle automation | Test a new sidecar, a title override and a manual two-point timing preview. OCR, automatic translation and the broader third-party provider catalog remain gaps. |
+| Subtitle automation | Test a new sidecar, a title override and a manual two-point timing preview. PGS OCR and speech conversion require supported inputs. Translation works on pasted SRT excerpts. Full-track automation and other bitmap formats remain outside this release. |
 | Download clients | SABnzbd and qBittorrent have native dispatch. Transmission, Deluge and NZBGet require additional adapters. |
 
 ## Verification and release

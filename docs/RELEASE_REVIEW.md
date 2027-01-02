@@ -1,6 +1,6 @@
 # Testing and release validation
 
-Stories on Hand is a public beta. Tests and AI-assisted review reduce known risks;
+Tests and AI-assisted review reduce known risks, but
 they are not a claim of independent human penetration testing, full feature parity,
 or compatibility with every external provider and version.
 
@@ -14,7 +14,7 @@ Each application update pushed to dev must increment the version. Update both AP
   change must be called out with migration notes. Pre-1.0 changes that break
   compatibility start a new minor milestone. The first supported stable
   release will be `1.0.0`; after that, a breaking change advances MAJOR.
-- `latest` is the recommended public build, currently labeled Beta in the app.
+- `latest` is the recommended public build, labeled stable from 1.0 onward for numbered releases without a prerelease suffix.
   The optional `beta` tag is for experimental previews. A numbered tag pins
   an exact build, and published numbered versions are not reused.
 

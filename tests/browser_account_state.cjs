@@ -132,8 +132,8 @@ test('failed book cover recovers automatically with bounded account-safe retries
 
 test('delayed installed version refreshes the update summary and accessible badge',async()=>{
   const version=deferred(),s=updatesShell(()=>version.promise);s.paintUpdatesPanel();assert.match(s.nodes.get('#updates-panel').innerHTML,/Development/);
-  const load=s.loadAppVersion();version.resolve({version:'1.0.0',stage:'beta'});await load;
-  assert.match(s.nodes.get('#updates-panel').innerHTML,/Beta · 1.0.0/);assert.doesNotMatch(s.nodes.get('#updates-panel').innerHTML,/Development/);assert.match(s.nodes.get('#app-release').title,/1.0.0.*Up to date/);
+  const load=s.loadAppVersion();version.resolve({version:'1.0.0',stage:'stable'});await load;
+  assert.match(s.nodes.get('#updates-panel').innerHTML,/Stable · 1.0.0/);assert.doesNotMatch(s.nodes.get('#updates-panel').innerHTML,/Development/);assert.match(s.nodes.get('#app-release').title,/1.0.0.*Up to date/);
 });
 
 test('late update-check failure cannot replace a newer security notice',async()=>{

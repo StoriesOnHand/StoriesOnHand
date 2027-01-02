@@ -55,8 +55,7 @@ a reverse proxy, set the actual HTTPS application URL during initialization, and
 expose only the intended private listener. To change the host port, edit `18187`
 in the `ports:` line; keep the container port `8080`. To choose a different
 reviewed prebuilt release, change the `image:` tag (both lines in the host-folder Compose). Use `latest` for
-the current public beta. The application displays **Beta** with its installed
-version; the `beta` image tag is optional and reserved for experimental previews.
+the current stable release. The optional `beta` tag is reserved for experimental previews.
 Use a numbered tag such as `0.2.4-beta.10` to pin an older build.
 `pull_policy: always` checks the selected tag on startup; a
 numbered tag still stays on its immutable build. The starter needs no `.env`

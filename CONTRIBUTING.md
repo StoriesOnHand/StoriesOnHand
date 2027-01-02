@@ -1,6 +1,6 @@
 # Contributing
 
-Stories on Hand is in public beta. Discuss substantial changes before
+Discuss substantial changes before
 opening a pull request, preserve imported license notices, and contribute code
 you have the right to license under the project's AGPL-3.0-only terms.
 
