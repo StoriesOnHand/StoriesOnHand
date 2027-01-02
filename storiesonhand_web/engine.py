@@ -219,7 +219,7 @@ class Engine:
         while not self.stop.is_set():
             with closing(self.connection()) as db:
                 count = db.execute("SELECT count(*) FROM acquisition_job WHERE detached=0 AND state IN ('downloading','importing')").fetchone()[0]
-                queued = db.execute("SELECT 1 FROM acquisition_job WHERE detached=0 AND state='queued' LIMIT 1").fetchone()
+                queued = db.execute("SELECT 1 FROM acquisition_job WHERE detached=0 AND state='queued' AND NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN ('wanted-removed:missing:'||acquisition_job.id,'wanted-removed:cutoff:'||acquisition_job.id)) LIMIT 1").fetchone()
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return
@@ -442,6 +442,8 @@ class Engine:
                         WHERE detached=0 AND state IN ('downloading','importing','submitting') GROUP BY request_id
                     )
                     SELECT j.* FROM acquisition_job j LEFT JOIN active_requests a ON a.request_id=j.request_id WHERE j.detached=0 AND j.state IN ('queued','retrying')
+                        AND NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN
+                            ('wanted-removed:missing:'||j.id,'wanted-removed:cutoff:'||j.id))
                         AND (?<2 OR (j.unit_key='title' AND json_extract(j.unit,'$.manual')=1
                             AND j.catalog_id IN (SELECT id FROM catalog WHERE kind IN ('tv','anime'))))
                         AND NOT EXISTS(SELECT 1 FROM release_selection s WHERE s.job_id=j.id)
@@ -738,6 +740,11 @@ class Engine:
         jobs.update(job['id'],state=state,client_id=None,progress=0,message=message+suffix)
 
     def process(self,db,job):
+        if video_guard.removed(db,job):
+            if job['unit_key'].startswith('season-pack:'):
+                with db:
+                    db.execute("UPDATE acquisition_job SET state='expanded',message='A pack member was removed from Wanted.' WHERE id=? AND state IN ('queued','retrying')",(job['id'],))
+            return
         if self.video_operation_busy(db,job['catalog_id']):return
         jobs=Jobs(db);item=self.item(db,job);unit=json.loads(job['unit'])
         expected_state=job['state']

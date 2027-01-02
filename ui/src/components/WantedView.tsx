@@ -84,7 +84,7 @@ export const WantedView: React.FC<WantedViewProps> = ({
             onClick={async()=>{
               const count=checkedIds.length;
               const label=count===1?'1 item':count+' items';
-              if(!confirm(removed?'Restore '+label+' to Wanted?':'Remove '+label+' from household Wanted? Requests, files and automatic searches stay unchanged. You can restore these items under Removed.'))return;
+              if(!confirm(removed?'Restore '+label+' to Wanted?':'Remove '+label+' from household Wanted? Future searches will stop until restored. Files, requests and active downloads are kept. You can restore these items under Removed.'))return;
               setBusy(true);
               try{if(await onRemoval(checkedIds,activeTab))setSelectedIds({})}finally{setBusy(false)}
             }}>{removed?'Restore':'Remove'} selected ({checkedIds.length})</button>}

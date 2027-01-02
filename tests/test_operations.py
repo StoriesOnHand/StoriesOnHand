@@ -168,6 +168,24 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(self.owner.get('/api/wanted/missing?kind=movie', base_url=BASE).json['total'], 1)
         self.assertEqual(self.member.get('/api/wanted/missing', base_url=BASE).status_code, 403)
 
+    def test_wanted_removal_blocks_packs_and_survives_library_refresh(self):
+        from storiesonhand_web import video_guard
+        child=self.job('tv','s01e03','waiting')
+        with self.db:
+            self.db.execute("UPDATE acquisition_job SET unit=? WHERE id=?",(json.dumps(dict(season=1,episode=3)),child))
+        pack=dict(self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(child,)).fetchone())
+        pack.update(id=999,unit_key='season-pack:1',unit=json.dumps(dict(_pack=[dict(season=1,episode=3)])))
+        payload=dict(jobIds=[child],tab='missing',removed=True)
+        self.assertEqual(self.post('/api/wanted/removal',payload).status_code,200)
+        self.assertTrue(video_guard.removed(self.db,pack))
+        with self.db:
+            self.db.execute("UPDATE acquisition_job SET state='available' WHERE id=?",(child,))
+        self.assertEqual(self.owner.get('/api/wanted/missing?removed=1',base_url=BASE).json['total'],1)
+        self.assertEqual(self.post('/api/wanted/removal',dict(payload,removed=False)).status_code,200)
+        self.assertFalse(video_guard.removed(self.db,pack))
+        self.assertEqual(self.post('/api/wanted/removal',dict(payload,tab='cutoff')).status_code,200)
+        self.assertEqual(self.owner.get('/api/wanted/cutoff?removed=1',base_url=BASE).json['total'],1)
+
     def test_wanted_bulk_remove_and_restore(self):
         first=self.job('movie','title','waiting')
         second=self.job('tv','s01e03','failed')
@@ -181,10 +199,19 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(post().json['count'],2)
         self.assertEqual(listing(),0)
         self.assertEqual(listing('?removed=1'),2)
+        from storiesonhand_web import video_guard
+        job=self.db.execute('SELECT * FROM acquisition_job WHERE id=?',(first,)).fetchone()
+        self.assertTrue(video_guard.removed(self.db,job))
+        self.assertTrue(video_guard.feed_waiting(self.db,job,{},{}))
+        with self.assertRaisesRegex(video_guard.ServiceError,'Restore'):
+            video_guard.reserve(self.db,job,{},'search')
+        Jobs(self.db).set_enabled(True)
+        self.assertEqual(self.post('/api/wanted/search', {'all': True}).json['count'],0)
         self.assertEqual(post(jobIds=[second],removed=False).json['count'],1)
         self.assertEqual(listing(),1)
         self.assertEqual(listing('?removed=1'),1)
         self.assertEqual(post(removed=False).status_code,200)
+        self.assertFalse(video_guard.removed(self.db,job))
         self.assertEqual(listing(),2)
         self.assertEqual(dict(self.db.execute('SELECT id,state FROM acquisition_job')),{first:'waiting',second:'failed'})
 

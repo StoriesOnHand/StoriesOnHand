@@ -287,7 +287,7 @@ Already using Stories on Hand? Follow [version and updates](#version-and-updates
 
 ### Removing items from Wanted
 
-Select one or more rows under Missing or Cutoff, then use **Remove selected** at the top. This clears the household list only. Files, requests, active transfers and automatic searches are unchanged. Open **Removed**, select the same tab and choose **Restore selected** to bring items back. Requires permission to manage requests.
+Select one or more rows under Missing or Cutoff, then use **Remove selected** at the top. Future searches stop for these items until restored. Files, requests and active transfers are unchanged. Open **Removed**, select the same tab and choose **Restore selected** to bring items back. Requires permission to manage requests.
 
 ### Finding your way around
 

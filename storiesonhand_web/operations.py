@@ -69,7 +69,7 @@ class Wanted:
                 JOIN catalog c ON c.id=j.catalog_id WHERE j.id IN ({marks})
                 AND j.detached=0 AND j.unit_key NOT LIKE 'season-pack:%' ''',ids).fetchall()
             states=MISSING if tab=='missing' else ('available',)
-            if len(selected)!=len(ids) or any(row['state'] not in states or not visible(db,principal,row['metadata']) for row in selected):
+            if len(selected)!=len(ids) or any((removed and row['state'] not in states) or not visible(db,principal,row['metadata']) for row in selected):
                 raise ValueError('Your selection has changed. Refresh Wanted and try again.')
             keys=[(f'wanted-removed:{tab}:{i}',) for i in ids]
             if removed:
@@ -78,10 +78,26 @@ class Wanted:
                 db.executemany("DELETE FROM engine_setting WHERE key=?",keys)
         return len(ids)
 
+    def held(self, db, principal, tab, page, size, kind):
+        # A file may arrive while an item is held. Keep Restore available
+        # even when the job no longer matches its original list.
+        items=[]
+        total=0
+        start=(page-1)*size
+        for row in db.execute('''SELECT j.*,c.title,c.kind,c.metadata FROM acquisition_job j
+                JOIN catalog c ON c.id=j.catalog_id JOIN engine_setting h ON h.key=?||j.id
+                WHERE j.detached=0 ORDER BY j.updated DESC,j.id DESC''',(f'wanted-removed:{tab}:',)):
+            if (kind and row['kind']!=kind) or not visible(db,principal,row['metadata']):continue
+            if start<=total<start+size:
+                items.append(dict(self.row(row),message='Automatic searches paused until restored.',state='removed'))
+            total+=1
+        return dict(items=items,total=total,page=page,perPage=size,hasMore=start+size<total)
+
     def missing(self, db, principal, page=1, size=50, kind=None, *, removed=False):
+        if removed:return self.held(db,principal,'missing',page,size,kind)
         where = "j.detached=0 AND j.state IN (%s) AND j.unit_key NOT LIKE 'season-pack:%%'" % ','.join('?' * len(MISSING))
-        where += " AND EXISTS(SELECT 1 FROM engine_setting WHERE key='wanted-removed:missing:'||j.id)=?"
-        params = [*MISSING, int(removed)]
+        where += " AND NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN ('wanted-removed:missing:'||j.id,'wanted-removed:cutoff:'||j.id))"
+        params = [*MISSING]
         if kind:where += ' AND c.kind=?';params.append(kind)
         rows = db.execute("""SELECT j.id,j.catalog_id,j.unit_key,j.state,j.message,j.updated,c.title,c.kind,c.metadata
             FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id WHERE """ + where + ' ORDER BY j.updated DESC,j.id DESC', params)
@@ -98,17 +114,18 @@ class Wanted:
         """Available copies the active profile would still upgrade (same rule the upgrade worker uses)."""
         from storiesonhand_core.quality_policy import baseline, can_improve
         from storiesonhand_core.profiles import Profiles
+        if removed:return self.held(db,principal,'cutoff',page,size,kind)
         # Schema and defaults are installed at startup. Never promote an open
         # cutoff cursor to a writer while another connection imports a file.
         reader = Profiles(db, initialize=False)
         rows = db.execute('''SELECT j.*,c.title,c.kind,c.metadata,r.payload FROM acquisition_job j JOIN catalog c ON c.id=j.catalog_id
             JOIN acquisition_release r ON r.id=j.selected_release AND r.job_id=j.id
             WHERE j.detached=0 AND j.state='available'
-            AND EXISTS(SELECT 1 FROM engine_setting WHERE key='wanted-removed:cutoff:'||j.id)=?
+            AND NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN ('wanted-removed:missing:'||j.id,'wanted-removed:cutoff:'||j.id))
             AND c.kind IN ('movie','tv','anime')''' + (' AND c.kind=?' if kind else '') +
                           (' AND j.catalog_id=?' if catalog_id is not None else '') +
                           ' ORDER BY j.updated DESC,j.id DESC',
-                          (int(removed),) + ((kind,) if kind else ()) + ((catalog_id,) if catalog_id is not None else ()))
+                          ((kind,) if kind else ()) + ((catalog_id,) if catalog_id is not None else ()))
         result = []
         total = 0
         start = (page - 1) * size
@@ -140,7 +157,7 @@ class Wanted:
 
     def search(self, db, principal, job_ids=None, kind=None):
         """Queue a fresh search for missing jobs (all, or the selected ones). Manual holds are kept."""
-        params = [*SEARCHABLE];where = 'detached=0 AND client_id IS NULL AND state IN (%s)' % ','.join('?' * len(SEARCHABLE))
+        params = [*SEARCHABLE];where = "detached=0 AND client_id IS NULL AND state IN (%s) AND NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN ('wanted-removed:missing:'||acquisition_job.id,'wanted-removed:cutoff:'||acquisition_job.id))" % ','.join('?' * len(SEARCHABLE))
         if job_ids is not None:
             if not job_ids:return 0
             where += ' AND id IN (%s)' % ','.join('?' * len(job_ids));params += job_ids
@@ -163,7 +180,7 @@ class Wanted:
         with db:
             db.execute('BEGIN IMMEDIATE')
             if not privilege(db, principal, 'requests.manage'):raise PermissionError('This permission is required.')
-            rows = db.execute(f"SELECT * FROM acquisition_job WHERE id IN ({marks}) AND detached=0 AND state='available'", job_ids).fetchall()
+            rows = db.execute(f"SELECT * FROM acquisition_job WHERE id IN ({marks}) AND detached=0 AND state='available' AND NOT EXISTS(SELECT 1 FROM engine_setting WHERE key IN ('wanted-removed:missing:'||acquisition_job.id,'wanted-removed:cutoff:'||acquisition_job.id))", job_ids).fetchall()
             selected = [row['id'] for row in rows if visible(db, principal, self.engine.item(db, row))]
             from .upgrades import UpgradeMonitor
             UpgradeMonitor.request_checks(db,principal,selected)
