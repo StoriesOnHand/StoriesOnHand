@@ -14,12 +14,7 @@ import {
   Tv,
   Sparkles,
   Search,
-  ChevronDown,
-  ChevronRight,
-  HardDrive,
-  Radio,
-  SlidersHorizontal,
-  User,
+  Bell,
 } from 'lucide-react';
 import {
   AppView,
@@ -70,7 +65,6 @@ export const AppShell: React.FC<AppShellProps> = ({
   onOpenCommandPalette,
   children,
 }) => {
-  const [browseOpen, setBrowseOpen] = useState(true);
   const [queueOpen, setQueueOpen] = useState(false);
   const queueRef = useRef<HTMLDivElement>(null);
 
@@ -80,203 +74,104 @@ export const AppShell: React.FC<AppShellProps> = ({
         setQueueOpen(false);
       }
     };
-    if (queueOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
+    if (queueOpen) document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [queueOpen]);
 
-
   const isNavActive = (view: AppView) => {
-    if (view === 'settings') {
-      return activeView === 'settings' && activeSettingsTab !== 'system';
-    }
-    if (view === 'library') {
-      return activeView === 'library' && kindFilter === 'all';
-    }
+    if (view === 'settings') return activeView === 'settings' && activeSettingsTab !== 'system';
+    if (view === 'library') return activeView === 'library' && kindFilter === 'all';
     return activeView === view;
   };
 
+  const showKinds = ['discover', 'library', 'watchlist', 'requests', 'wanted', 'releases'].includes(activeView);
+  const downloading = transfers.length;
+  const initial = (userName || 'S').slice(0, 1).toUpperCase();
+  const role = interfaceMode === 'pro' ? 'Administrator' : 'Household member';
+
   return (
     <div className="relative min-h-screen bg-surface text-on-surface flex flex-col lg:flex-row overflow-x-clip">
-      {/* Ambient frosted glass light blooms */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden z-0"
-      >
-        <div className="absolute -top-40 -left-32 w-[520px] h-[520px] rounded-full bg-primary/[0.07] blur-[140px]" />
-        <div className="absolute top-1/3 -right-40 w-[460px] h-[460px] rounded-full bg-tertiary/[0.06] blur-[150px]" />
-        <div className="absolute -bottom-48 left-1/3 w-[540px] h-[380px] rounded-full bg-primary/[0.04] blur-[140px]" />
-      </div>
-
-      {/* Desktop Left Sidebar */}
-      <aside className="app-rail hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 z-30 bg-surface-container-low/80 backdrop-blur-2xl border-r border-outline-variant/30">
-        {/* Brand Header */}
-        <div className="h-16 px-5 flex items-center gap-3 border-b border-outline-variant/20 shrink-0">
+      <aside className="app-rail hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 z-30">
+        <div className="px-4 pt-5 pb-4 flex items-center gap-3 shrink-0">
           <button
             type="button"
             onClick={() => onNavigate('discover', { kind: 'all' })}
-            className="flex items-center gap-3 text-left group focus:outline-none"
+            className="flex items-center gap-3 text-left"
           >
-            <div className="w-10 h-9 flex items-center justify-center shrink-0 group-hover:scale-[1.03] transition-transform">
-              <img src="/assets/stories-mark.png" className="w-full h-full object-contain" alt="" />
-            </div>
+            <img src="/assets/stories-mark.png" className="w-11 h-11 object-contain" alt="" />
             <div className="min-w-0">
-              <div className="font-display font-semibold text-[15px] tracking-tight text-on-surface leading-tight truncate">
+              <div className="font-semibold text-[16px] tracking-tight text-on-surface leading-tight truncate">
                 Stories on Hand
               </div>
-              <div className="text-[11px] text-on-surface-variant/80 tracking-wide uppercase font-mono">
-                Your household library
+              <div className="text-[12px] text-on-surface-variant mt-0.5">
+                {interfaceMode === 'pro' ? 'Pro · Administrator' : 'Your household library'}
               </div>
             </div>
           </button>
         </div>
 
-        {/* Sidebar Scroll Area */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-          {/* Primary Section */}
-          <div className="space-y-1">
-          <SidebarButton
-              icon={Compass}
-              label="Discover"
-              active={isNavActive('discover')}
-              onClick={() => onNavigate('discover', { kind: 'all' })}
-            />
-            <SidebarButton
-                icon={Calendar}
-                label="Release calendar"
-                active={isNavActive('calendar')}
-                onClick={() => onNavigate('calendar')}
-              />
-            <SidebarButton
-              icon={Inbox}
-              label="Requests"
-              active={isNavActive('requests')}
-              badge={pendingRequestsCount > 0 ? pendingRequestsCount : undefined}
-              badgeTone="tertiary"
-              onClick={() => onNavigate('requests')}
-            />
-            <SidebarButton
-              icon={Library}
-              label="My Library"
-              active={isNavActive('library')}
-              onClick={() => onNavigate('library', { kind: 'all' })}
-            />
-            <SidebarButton
-              icon={Bookmark}
-              label="Watchlist"
-              active={isNavActive('watchlist')}
-              onClick={() => onNavigate('watchlist')}
-            />
-              </div>
+        <nav className="flex-1 overflow-y-auto px-3.5 py-1" aria-label="Primary">
+          <SidebarButton icon={Compass} label="Discover" active={isNavActive('discover')} onClick={() => onNavigate('discover', { kind: 'all' })} />
+          <SidebarButton icon={Calendar} label="Release calendar" active={isNavActive('calendar')} onClick={() => onNavigate('calendar')} />
+          <SidebarButton icon={Inbox} label="Requests" active={isNavActive('requests')} badge={pendingRequestsCount > 0 ? pendingRequestsCount : undefined} onClick={() => onNavigate('requests')} />
+          <SidebarButton icon={Library} label="My Library" active={isNavActive('library')} onClick={() => onNavigate('library', { kind: 'all' })} />
+          <SidebarButton icon={Bookmark} label="Watchlist" active={isNavActive('watchlist')} onClick={() => onNavigate('watchlist')} />
 
-          {/* Collapsible Browse All Section */}
-          <div>
-            <button
-              type="button"
-              onClick={() => setBrowseOpen((prev) => !prev)}
-              className="w-full px-3 py-1.5 flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-on-surface-variant/75 hover:text-on-surface transition-colors"
-            >
-              <span>Browse</span>
-              {browseOpen ? (
-                <ChevronDown className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5" />
-              )}
-            </button>
-            {browseOpen && (
-              <div className="mt-1 space-y-1">
-                {BROWSE_KINDS.filter((k) => enabledKinds[k.kind]).map(({ kind, label, icon }) => (
-                  <SidebarButton
-                    key={kind}
-                    icon={icon}
-                    label={label}
-                    active={activeView === 'library' && kindFilter === kind}
-                    onClick={() => onNavigate('library', { kind })}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
+          <div className="nav-label">Browse</div>
+          {BROWSE_KINDS.filter((k) => enabledKinds[k.kind]).map(({ kind, label, icon }) => (
+            <SidebarButton
+              key={kind}
+              icon={icon}
+              label={label}
+              active={activeView === 'library' && kindFilter === kind}
+              onClick={() => onNavigate('library', { kind })}
+            />
+          ))}
 
-          {/* Manage Section */}
-          <div>
-            <div className="px-3 py-1.5 text-[11px] font-mono uppercase tracking-wider text-on-surface-variant/75">
-              Manage
-            </div>
-            <div className="mt-1 space-y-1">
-              {interfaceMode==='pro'&&<SidebarButton icon={Activity} label="Dashboard" active={isNavActive('dashboard')} onClick={()=>onNavigate('dashboard')}/>}
-              {interfaceMode==='pro' && <SidebarButton
-                icon={ListChecks}
-                label="Wanted"
-                active={isNavActive('wanted')}
-                badge={wantedCount > 0 ? wantedCount : undefined}
-                badgeTone="primary"
-                onClick={() => onNavigate('wanted')}
-              />}
-              {interfaceMode === 'pro' && (
-                <SidebarButton
-                  icon={Download}
-                  label="Releases"
-                  active={isNavActive('releases')}
-                  onClick={() => onNavigate('releases')}
-                />
-              )}
-              <SidebarButton
-                icon={AlertCircle}
-                label="Issues"
-                active={isNavActive('issues')}
-                badge={openIssuesCount > 0 ? openIssuesCount : undefined}
-                badgeTone="warning"
-                onClick={() => onNavigate('issues')}
-              />
-              {interfaceMode==='pro' && <SidebarButton
-                icon={Activity}
-                label="System"
-                active={activeView === 'settings' && activeSettingsTab === 'system'}
-                onClick={() => onNavigate('settings', { settingsTab: 'system' })}
-              />}
-            </div>
-          </div>
+          <div className="nav-label">Manage</div>
+          {interfaceMode === 'pro' && (
+            <><SidebarButton icon={Activity} label="Dashboard" active={isNavActive('dashboard')} onClick={() => onNavigate('dashboard')} />
+            <SidebarButton icon={ListChecks} label="Wanted" active={isNavActive('wanted')} badge={wantedCount > 0 ? wantedCount : undefined} onClick={() => onNavigate('wanted')} /></>
+          )}
+          {interfaceMode === 'pro' && (
+            <SidebarButton icon={Download} label="Releases" active={isNavActive('releases')} onClick={() => onNavigate('releases')} />
+          )}
+          <SidebarButton icon={AlertCircle} label="Issues" active={isNavActive('issues')} badge={openIssuesCount > 0 ? openIssuesCount : undefined} badgeTone="warning" onClick={() => onNavigate('issues')} />
+          {interfaceMode === 'pro' && (
+            <SidebarButton icon={Activity} label="System" active={activeView === 'settings' && activeSettingsTab === 'system'} onClick={() => onNavigate('settings', { settingsTab: 'system' })} />
+          )}
         </nav>
 
-        {/* Footer Settings + Storage Pool Glass Card */}
-        <div className="p-3 border-t border-outline-variant/25 space-y-3 shrink-0">
-          <SidebarButton
-            icon={Settings}
-            label="Settings"
-            active={isNavActive('settings')}
-            onClick={() => onNavigate('settings', { settingsTab: 'general' })}
-          />
-
+        <div className="p-3.5 border-t border-[var(--line)] space-y-2 shrink-0">
+          <SidebarButton icon={Settings} label="Settings" active={isNavActive('settings')} onClick={() => onNavigate('settings', { settingsTab: 'general' })} />
           <button
             type="button"
-            onClick={() => onNavigate('library', { kind: 'all' })}
-            className="w-full flex items-center gap-3 text-left rounded-2xl p-3 bg-surface-container/65 border border-outline-variant/30 hover:border-primary/40 transition-colors"
+            onClick={() => onNavigate('settings', { settingsTab: 'general' })}
+            className="w-full flex items-center gap-2.5 text-left rounded-xl px-3 py-2.5"
           >
-            <HardDrive className="w-5 h-5 text-primary" />
-            <span className="text-sm font-medium">Browse library</span>
-            <span aria-hidden="true" className="ml-auto text-primary">→</span>
+            <span className="w-[34px] h-[34px] rounded-full grid place-items-center text-[13px] font-semibold text-white" style={{ background: 'linear-gradient(135deg,#5082FD,#2B4DB8)' }}>{initial}</span>
+            <span className="min-w-0">
+              <span className="block text-[13.5px] font-semibold truncate">{userName}</span>
+              <span className="block text-[12px] text-on-surface-variant">{role}</span>
+            </span>
           </button>
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="relative z-10 flex-1 flex flex-col lg:pl-64 min-w-0">
-        {/* Sticky Frosted Top Bar */}
-        <header className="app-toolbar sticky top-0 z-20 px-4 lg:px-8 py-2.5 xl:py-0 xl:min-h-16 flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-3 gap-y-2 bg-surface/75 backdrop-blur-2xl border-b border-outline-variant/25">
-          {/* Left: Mobile Brand + Media Kind Switcher */}
-          <div className="contents">
-            <button
-              type="button"
-              onClick={() => onNavigate('discover', { kind: 'all' })}
-              className="lg:hidden w-10 h-10 flex items-center justify-center shrink-0"
-              aria-label="Stories on Hand Home"
-            >
-              <img src="/assets/stories-mark.png" className="w-full h-full object-contain" alt="" />
-            </button>
+      <div className="relative z-10 flex-1 flex flex-col lg:pl-[248px] min-w-0">
+        <header className="app-toolbar sticky top-0 z-20 flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('discover', { kind: 'all' })}
+            className="lg:hidden flex items-center gap-2 shrink-0"
+            aria-label="Stories on Hand Home"
+          >
+            <img src="/assets/stories-mark.png" className="w-9 h-9 object-contain" alt="" />
+            <span className="font-semibold text-[15px] lg:hidden">Stories on Hand</span>
+          </button>
 
-            {['discover','library','watchlist','requests','wanted','releases'].includes(activeView)&&<div role="group" aria-label="Media type"  className="inline-flex items-center p-1 rounded-xl glass-well order-last basis-full flex-wrap xl:order-none xl:basis-auto xl:shrink-0">
+          {showKinds && (
+            <div role="group" aria-label="Media type" className="type-chips order-last basis-full lg:order-none lg:basis-auto lg:shrink-0">
               {(
                 [
                   { id: 'all', label: 'All' },
@@ -284,190 +179,133 @@ export const AppShell: React.FC<AppShellProps> = ({
                   ...(enabledKinds.tv ? [{ id: 'tv' as const, label: 'TV Shows' }] : []),
                   ...(enabledKinds.anime ? [{ id: 'anime' as const, label: 'Anime' }] : []),
                 ] as { id: MediaKind | 'all'; label: string }[]
-              ).map((tab) => {
-                const active = kindFilter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onChangeKindFilter(tab.id)}
-                    className={`flex-1 xl:flex-none min-h-9 xl:min-h-0 px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
-                      active
-                        ? 'bg-primary/20 text-primary border border-primary/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_0_14px_rgba(137,206,255,0.18)]'
-                        : 'text-on-surface-variant hover:text-on-surface border border-transparent'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>}
-          </div>
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={kindFilter === tab.id}
+                  className={kindFilter === tab.id ? 'on' : ''}
+                  onClick={() => onChangeKindFilter(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
 
-          {/* Center: Global Search / Command Palette Trigger */}
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            className="hidden md:flex flex-1 min-w-0 items-center justify-between gap-3 max-w-md px-3.5 py-2 rounded-xl bg-surface-container/70 hover:bg-surface-container-high/75 border border-outline-variant/35 hover:border-primary/40 text-sm text-on-surface-variant transition-all"
+            className="hidden md:flex flex-1 min-w-0 items-center justify-between gap-3 max-w-xl h-[42px] px-3.5 rounded-xl bg-[var(--navy-900)] border border-[var(--line-2)] text-sm text-on-surface-variant"
           >
             <span className="flex items-center gap-2.5 truncate">
-              <Search className="w-4 h-4 text-on-surface-variant/80 shrink-0" />
-              <span className="truncate">Search titles, releases, or settings…</span>
+              <Search className="w-4 h-4 shrink-0" />
+              <span className="truncate">Search titles, people or genres</span>
             </span>
-            <kbd className="px-1.5 py-0.5 rounded-md bg-surface-container-highest/80 border border-outline-variant/40 text-[11px] font-mono text-on-surface-variant shrink-0">
-              ⌘K
-            </kbd>
+            <kbd className="px-1.5 py-0.5 rounded-md border border-[var(--line-2)] text-[11px] font-mono shrink-0">⌘K</kbd>
           </button>
 
-          {/* Right Controls: Mobile Search, Live Queue, Pro/Simple Mode, Account */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 ml-auto">
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              className="md:hidden p-2 rounded-xl bg-surface-container/70 border border-outline-variant/35 text-on-surface-variant hover:text-on-surface"
+              className="md:hidden w-10 h-10 grid place-items-center rounded-xl bg-[var(--navy-900)] border border-[var(--line-2)] text-on-surface-variant"
               aria-label="Search"
             >
               <Search className="w-4 h-4" />
             </button>
 
-            {interfaceMode==='pro' && <>
-            <div className="sm:relative" ref={queueRef}>
-              <button
-                type="button"
-                aria-label="Live download queue" aria-expanded={queueOpen} onClick={() => setQueueOpen((prev) => !prev)}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-medium transition-all ${
-                  queueOpen || transfers.length > 0
-                    ? 'bg-surface-container/80 border-primary/35 text-on-surface hover:border-primary/55'
-                    : 'bg-surface-container/60 border-outline-variant/30 text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                <span className="relative flex h-2 w-2">
-                  {transfers.length > 0 && (
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
-                  )}
-                  <span
-                    className={`relative inline-flex rounded-full h-2 w-2 ${
-                      transfers.length > 0 ? 'bg-primary' : 'bg-on-surface-variant/50'
-                    }`}
-                  />
-                </span>
-                <span className="hidden sm:inline">Live queue</span>
-                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-md bg-primary/15 text-primary">
-                  {transfers.length}
-                </span>
-              </button>
-
-              {queueOpen && (
-                <div className="queue-popover absolute inset-x-3 top-full mt-2 max-h-[65dvh] overflow-y-auto overscroll-contain sm:left-auto sm:right-0 sm:w-96 rounded-2xl bg-surface-container-high backdrop-blur-2xl border border-outline-variant/45 shadow-2xl p-4 z-50">
-                  <div className="flex items-center justify-between mb-3">
-                    <div>
-                      <div className="text-sm font-display font-semibold text-on-surface">
-                        Live Download Queue
-                      </div>
-                      <div className="text-[11px] font-mono text-on-surface-variant">
-                        {transfers.length > 0
-                          ? `${transfers.length} in queue`
-                          : 'No transfers to display'}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQueueOpen(false);
-                        onNavigate('requests');
-                      }}
-                      className="text-xs text-primary hover:underline"
-                    >
-                      Requests
-                    </button>
-                  </div>
-
-                  {transfers.length === 0 ? (
-                    <div className="rounded-xl bg-surface-container/60 border border-outline-variant/25 p-5 text-center text-xs text-on-surface-variant">
-                      No active downloads right now. Grab a release or approve a request to start.
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5 max-h-72 overflow-y-auto">
-                      {transfers.map((tr) => (
-                        <div
-                          key={tr.id}
-                          className="rounded-2xl bg-surface-container/80 border border-outline-variant/30 p-3"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-xs font-medium text-on-surface truncate">
-                                {tr.title}
-                              </div>
-                              <div className="text-[11px] text-on-surface-variant flex items-center gap-1.5 mt-0.5">
-                                <Radio className="w-3 h-3 text-primary" />
-                                <span>{tr.client}</span>
-                                <span>·</span>
-                                <span className="font-mono">{tr.eta==='ETA unknown' ? 'ETA unknown' : 'ETA '+tr.eta}</span>
-                              </div>
-                            </div>
-
-                          </div>
-                          <div className="mt-2.5">
-                            <div className="flex items-center justify-between text-[11px] font-mono text-on-surface-variant mb-1">
-                              <span className="min-w-0 truncate">{tr.subtitle===tr.title?'':tr.subtitle}</span>
-                              <span className="text-primary shrink-0">
-                                {tr.progress == null ? "Downloading" : `${tr.progress}%`}
-                              </span>
-                            </div>
-                            <div className="h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all ${
-                                  tr.tone === 'tertiary' ? 'bg-tertiary' : 'bg-primary'
-                                }`}
-                                style={{ width: `${tr.progress ?? 0}%` }}
-                              />
-                            </div>
-                          </div>
+            {interfaceMode === 'pro' && (
+              <div className="sm:relative" ref={queueRef}>
+                <button
+                  type="button"
+                  aria-label="Live download queue"
+                  aria-expanded={queueOpen}
+                  onClick={() => setQueueOpen((prev) => !prev)}
+                  className="live-pill"
+                >
+                  <span className="dot" />
+                  <span className="hidden sm:inline">{downloading ? `${downloading} downloading` : 'Live queue'}</span>
+                  <span className="sm:hidden font-mono text-[12px]">{downloading}</span>
+                </button>
+                {queueOpen && (
+                  <div className="queue-popover absolute inset-x-3 top-full mt-2 max-h-[65dvh] overflow-y-auto overscroll-contain sm:left-auto sm:right-0 sm:w-96 p-4 z-50">
+                    <div className="flex items-center justify-between mb-3">
+                      <div>
+                        <div className="text-sm font-semibold">Live Download Queue</div>
+                        <div className="text-[11px] font-mono text-on-surface-variant">
+                          {transfers.length > 0 ? `${transfers.length} in queue` : 'No transfers to display'}
                         </div>
-                      ))}
+                      </div>
+                      <button type="button" onClick={() => { setQueueOpen(false); onNavigate('requests'); }} className="text-xs text-primary hover:underline">
+                        Requests
+                      </button>
                     </div>
-                  )}
-                </div>
-              )}
-            </div>
+                    {transfers.length === 0 ? (
+                      <div className="rounded-xl bg-[var(--navy-900)] border border-[var(--line)] p-5 text-center text-xs text-on-surface-variant">
+                        No active downloads right now. Grab a release or approve a request to start.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5 max-h-72 overflow-y-auto">
+                        {transfers.map((tr) => (
+                          <div key={tr.id} className="rounded-2xl bg-[var(--navy-900)] border border-[var(--line)] p-3">
+                            <div className="text-xs font-medium truncate">{tr.title}</div>
+                            <div className="text-[11px] text-on-surface-variant mt-0.5">{tr.client} · {tr.eta === 'ETA unknown' ? 'ETA unknown' : 'ETA ' + tr.eta}</div>
+                            <div className="mt-2.5">
+                              <div className="flex items-center justify-between text-[11px] font-mono text-on-surface-variant mb-1">
+                                <span className="min-w-0 truncate">{tr.subtitle === tr.title ? '' : tr.subtitle}</span>
+                                <span className="text-primary shrink-0">{tr.progress == null ? 'Downloading' : `${tr.progress}%`}</span>
+                              </div>
+                              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                                <div className="h-full rounded-full bg-primary" style={{ width: `${tr.progress ?? 0}%` }} />
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
-            </>}
-            {onToggleInterfaceMode && <button type="button" role="switch"
-              aria-label="Pro view" aria-checked={interfaceMode==='pro'}
-              title={interfaceMode==='pro'?'Switch to Simple member view':'Return to Pro admin view'}
-              onClick={()=>onToggleInterfaceMode(interfaceMode==='pro'?'simple':'pro')}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-1.5 text-xs font-semibold text-primary focus-visible:ring-2">
-              <span className="relative h-5 w-8 rounded-full border border-primary/50 bg-primary/10" aria-hidden="true">
-                <span className={'absolute top-0.5 left-0.5 size-3.5 rounded-full transition-transform motion-reduce:transition-none '+(interfaceMode==='pro'?'translate-x-3 bg-primary':'bg-on-surface-variant')}/>
-              </span>
-              {interfaceMode==='pro'?'Pro':'Simple'}
-            </button>}
-            {/* Account Button */}
+            {onToggleInterfaceMode && (
+              <div className="mode-switch" role="group" aria-label="Pro view">
+                <button type="button" className={interfaceMode === 'simple' ? 'on' : ''} aria-pressed={interfaceMode === 'simple'} title="Switch to Simple member view" onClick={() => onToggleInterfaceMode('simple')}>Simple</button>
+                <button type="button" className={interfaceMode === 'pro' ? 'on' : ''} aria-pressed={interfaceMode === 'pro'} title="Return to Pro admin view" onClick={() => onToggleInterfaceMode('pro')}>Pro</button>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => onNavigate('settings', { settingsTab: 'general' })}
-              className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl bg-surface-container/75 border border-outline-variant/35 hover:border-primary/45 transition-colors"
-              title="General & Account settings"
+              className="hidden sm:grid w-[42px] h-[42px] place-items-center rounded-xl bg-[var(--navy-900)] border border-[var(--line-2)] text-on-surface-variant"
+              aria-label="Notifications"
             >
-              <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-primary/30 to-tertiary/30 border border-primary/40 flex items-center justify-center text-[11px] font-semibold text-on-surface">
-                <User className="w-3.5 h-3.5 text-primary" />
-              </div>
-              <span className="hidden xl:inline max-w-32 truncate text-xs font-medium text-on-surface">{userName}</span>
+              <Bell className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('settings', { settingsTab: 'general' })}
+              className="w-9 h-9 rounded-full grid place-items-center text-[13px] font-semibold text-white"
+              style={{ background: 'linear-gradient(135deg,#5082FD,#2B4DB8)' }}
+              title="General & Account settings"
+              aria-label={`${userName} account`}
+            >
+              {initial}
             </button>
           </div>
         </header>
 
-        {/* Page Body */}
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 pb-24 lg:pb-10">
           <div key={`${activeView}-${activeSettingsTab}`} className="animate-view-in">
             {children}
           </div>
         </main>
       </div>
 
-      {/* Mobile 5-Tab Frosted Bottom Bar */}
-      <nav className="app-dock lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 px-2 bg-surface-container-low/90 backdrop-blur-2xl border-t border-outline-variant/30 flex items-center justify-around">
+      <nav className="app-dock lg:hidden fixed bottom-0 inset-x-0 z-30 flex items-center justify-around" aria-label="Mobile">
         {(
           [
             { view: 'discover', label: 'Discover', icon: Compass },
@@ -475,35 +313,26 @@ export const AppShell: React.FC<AppShellProps> = ({
             { view: 'requests', label: 'Requests', icon: Inbox, badge: pendingRequestsCount },
             { view: 'wanted', label: 'Wanted', icon: ListChecks, badge: wantedCount },
             { view: 'settings', label: 'Settings', icon: Settings },
-            { view: 'watchlist', label: 'Watchlist', icon: Bookmark },
           ] as {
             view: AppView;
             label: string;
             icon: React.ComponentType<{ className?: string }>;
             badge?: number;
           }[]
-        ).filter(i=>interfaceMode==='pro'?i.view!=='watchlist':!['wanted','settings'].includes(i.view)).map(({ view, label, icon: Icon, badge }) => {
-          const active =
-            activeView === view || (view === 'discover' && activeView === 'calendar');
+        ).filter(i => interfaceMode === 'pro' || i.view !== 'wanted').map(({ view, label, icon: Icon, badge }) => {
+          const active = activeView === view || (view === 'discover' && activeView === 'calendar');
           return (
             <button
               key={view}
-              aria-current={active?'page':undefined}
+              aria-current={active ? 'page' : undefined}
               type="button"
-              onClick={() =>
-                onNavigate(
-                  view,
-                  view === 'settings' ? { settingsTab: 'general' } : { kind: 'all' }
-                )
-              }
-              className={`relative flex flex-col items-center justify-center gap-0.5 px-3 py-1.5 rounded-xl transition-colors ${
-                active ? 'text-primary' : 'text-on-surface-variant'
-              }`}
+              onClick={() => onNavigate(view, view === 'settings' ? { settingsTab: 'general' } : { kind: 'all' })}
+              className={`relative flex flex-col items-center justify-center gap-1 px-2 py-1.5 ${active ? 'text-[var(--blue-300)]' : 'text-on-surface-variant'}`}
             >
               <Icon className="w-5 h-5" />
-              <span className="text-[10px] font-medium">{label}</span>
+              <span className="text-[11px] font-medium">{label}</span>
               {badge !== undefined && badge > 0 && (
-                <span className="absolute top-1 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-tertiary text-[#101418] text-[9px] font-mono font-bold flex items-center justify-center">
+                <span className="absolute top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--blue)] text-white text-[9px] font-semibold flex items-center justify-center">
                   {badge}
                 </span>
               )}
@@ -515,51 +344,17 @@ export const AppShell: React.FC<AppShellProps> = ({
   );
 };
 
-interface SidebarButtonProps {
+const SidebarButton: React.FC<{
   icon: React.ComponentType<{ className?: string }>;
   label: string;
   active: boolean;
   badge?: number;
-  badgeTone?: 'primary' | 'tertiary' | 'warning';
+  badgeTone?: 'primary' | 'warning';
   onClick: () => void;
-}
-
-const SidebarButton: React.FC<SidebarButtonProps> = ({
-  icon: Icon,
-  label,
-  active,
-  badge,
-  badgeTone = 'primary',
-  onClick,
-}) => {
-  const badgeStyles =
-    badgeTone === 'tertiary'
-      ? 'bg-tertiary/20 text-tertiary border-tertiary/30'
-      : badgeTone === 'warning'
-      ? 'bg-warning/20 text-warning border-warning/30'
-      : 'bg-primary/20 text-primary border-primary/30';
-
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-all ${
-        active
-          ? 'bg-primary/15 text-primary border border-primary/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-          : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container/70 border border-transparent'
-      }`}
-    >
-      <span className="flex items-center gap-2.5 truncate">
-        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-primary' : 'text-on-surface-variant/85'}`} />
-        <span className="truncate">{label}</span>
-      </span>
-      {badge !== undefined && (
-        <span
-          className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${badgeStyles}`}
-        >
-          {badge}
-        </span>
-      )}
-    </button>
-  );
-};
+}> = ({ icon: Icon, label, active, badge, badgeTone = 'primary', onClick }) => (
+  <button type="button" onClick={onClick} className={`side-link ${active ? 'active' : ''}`}>
+    <Icon className="w-4 h-4 shrink-0" />
+    <span className="truncate">{label}</span>
+    {badge !== undefined && <span className={`side-count ${badgeTone === 'warning' ? 'warn' : ''}`}>{badge}</span>}
+  </button>
+);

@@ -54,7 +54,7 @@ export function RequestDialog({id,title,close,submit,admin,series}:{admin:boolea
   const active=profile?profiles.find(p=>p.id===Number(profile)):suggested;
   const select='w-full bg-surface border border-outline-variant/40 rounded-xl p-3 text-base mt-1';
   return <dialog ref={dialog} aria-labelledby="request-dialog-title" onCancel={e=>{e.preventDefault();if(!busy)close()}}
-    className="m-auto w-[min(94vw,30rem)] max-h-[90dvh] rounded-3xl bg-surface-container border border-outline-variant/40 text-on-surface p-5 backdrop:bg-black/70">
+    className="request-dialog m-auto w-[min(94vw,30rem)] max-h-[90dvh] rounded-3xl bg-surface-container border border-outline-variant/40 text-on-surface p-5 backdrop:bg-black/70">
     <form className="space-y-4 text-sm" onSubmit={async e=>{
       e.preventDefault();
       if(!choices||busy||(series&&!seasons)||(limited&&!picked.length)||(individual&&(!listing||!selection.length)))return;

@@ -4,8 +4,10 @@ const width=p.viewportSize().width;
 await p.goto(origin+'/discover',{waitUntil:'networkidle'});
 await p.getByText('Demo · Pro',{exact:true}).waitFor({timeout:4500});
 for(const mode of ['Pro','Simple']){
-const sw=p.getByRole('switch',{name:'Pro view'});
-if(mode==='Simple'){await sw.click({timeout:4000});await p.getByText('Demo · Simple',{exact:true}).waitFor({timeout:4500});}
+const modes=p.getByRole('group',{name:'Pro view'});
+const sw=modes.getByRole('button',{name:'Simple',exact:true});
+await modes.getByRole('button',{name:'Pro',pressed:true}).waitFor({timeout:4000});
+if(mode==='Simple'){await sw.click({timeout:4000});await modes.getByRole('button',{name:'Simple',pressed:true}).waitFor({timeout:4000});await p.getByText('Demo · Simple',{exact:true}).waitFor({timeout:4500});}
 const opener=p.getByRole('button',{name:/^Search/}).first();
 await opener.focus({timeout:4000});
 await p.keyboard.press('Enter');

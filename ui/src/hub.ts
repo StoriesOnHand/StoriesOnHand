@@ -1,4 +1,4 @@
-import { cardLabel, cardState } from './status.ts';
+import { cardLabel, cardState, libraryState } from './status.ts';
 import type { CalendarEvent, HouseholdRequest, IssueItem, MediaItem, MediaKind, ReleaseItem, TransferItem, WantedItem } from './types/glassarr';
 
 // JSON is accepted only at this boundary. Never infer a catalog ID from a provider ID.
@@ -41,7 +41,7 @@ export function mergePages(pages: Row[][]) {
 
 export function mediaItems(items: Row[], canRequest: boolean, watched = new Set<number>(), admin = false): MediaItem[] {
   return items.filter(video).map((r): MediaItem => {
-    const state = cardState(r);
+    const state = libraryState({ ...r, unitsHave: number(r.ready), unitsTotal: number(r.total) });
     const genres = Array.isArray(r.genres) ? r.genres.map((g: unknown) => text(g) || text((g as Row)?.name)).filter(Boolean) : [];
     const summary = r.release?.status ?? r.release;
     return {
@@ -162,7 +162,7 @@ export function releaseItems(page: Row, req: HouseholdRequest, allowed: boolean)
     const reason = job.pendingRelease === r.id ? 'Selection pending' :
       job.pendingRelease || active || ['submitting','uncertain','available'].includes(job.state) ? 'Check current transfer' :
       !match ? text(r.assessment?.reasons?.[0]) || 'Not selectable' :
-      page.searchConfigured !== true ? 'Enable an indexer' :
+      page.searchConfigured !== true ? 'Indexer needed' :
       page.acquisitionEnabled !== true ? 'Acquisition paused' :
       !page.protocols?.includes(r.protocol) ? 'No matching download client' : '';
     const eligible = !reason;

@@ -2,8 +2,8 @@
   "channel": "latest",
   "releases": [
     {
-      "version": "1.0.8",
-      "title": "Simpler installs and a clearer request journey",
+      "version": "1.0.9",
+      "title": "Redesigned React app, faster navigation and simpler installs",
       "date": "2027-01-01",
       "severity": "normal",
       "changes": [
@@ -11,7 +11,7 @@
         "Existing installs should keep their Compose file, project name, settings, data and mounts. Back up first, then run docker compose pull and docker compose up -d storiesonhand in the original directory.",
         "Remove selected Wanted items to stop future searches until restored. Files, requests and active downloads are kept.",
         "Reduce startup requests, reuse naming settings within a page and load page code and data in parallel. Open Requests without waiting for Wanted searches and load approval badges without scanning the full household history.",
-        "Explore the redesigned Discover gallery, follow active requests and track each stage on Requests. Try the same layout with fictional titles in the demo."
+        "Switch between Simple and Pro as an administrator, browse grouped settings and copy request error codes. Explore the redesigned Discover gallery, follow active requests and track each stage on Requests. Try the same layout with fictional titles in the demo."
       ]
     },
     {

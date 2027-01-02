@@ -1,5 +1,5 @@
 import { SeasonBrowser } from './SeasonBrowser';
-import { cardLabel } from '../status';
+import { libraryLabel, libraryState } from '../status';
 import React, { useMemo, useState } from 'react';
 import {
   Bookmark,
@@ -69,7 +69,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       if (!enabledKinds[item.kind]) return false;
       if (mode === 'watchlist' && !item.watchlisted) return false;
       if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
-      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+      if (statusFilter !== 'all' && libraryState(item) !== statusFilter && item.status !== statusFilter) return false;
       return true;
     });
   }, [media, mode, kindFilter, statusFilter, enabledKinds]);
@@ -83,8 +83,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const subtitleText =
     mode === 'watchlist'
-              ? 'Saved Movies, TV Shows, and Anime'
-      : 'Movies and episodes found in your household library';
+      ? 'Saved movies, TV shows and anime'
+      : kindFilter === 'movie'
+        ? 'Movies found in your household library'
+        : kindFilter === 'tv'
+          ? 'TV shows and episodes found in your household library'
+          : kindFilter === 'anime'
+            ? 'Anime and episodes found in your household library'
+            : 'Movies, TV shows and anime found in your household library';
 
   return (
     <div className="space-y-6">
@@ -170,18 +176,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
       {/* Empty State */}
       {filtered.length === 0 ? (
-        <div className="glass-panel rounded-3xl p-12 text-center">
-          <div className="font-display text-lg font-semibold text-on-surface">
-            {mode==='watchlist'&&!initialSearch&&kindFilter==='all'&&statusFilter==='all'?<>
-                <Bookmark className="mx-auto mb-4 size-14 text-primary"/>Your watchlist is empty
-              </>:'No matching titles'}
-          </div>
-          <p className="text-sm text-on-surface-variant mt-1">
+        <div className="empty-state">
+          <h2>{mode === 'watchlist' && !initialSearch && kindFilter==='all' && statusFilter==='all' ? 'Your watchlist is empty' : 'No matching titles'}</h2>
+          <p>
             {mode === 'watchlist' && !initialSearch && kindFilter==='all' && statusFilter==='all'
-              ? 'Bookmark titles from Discover or My Library to track them here.'
+              ? 'Save titles from Discover or My Library and they will wait here until you are ready.'
               : initialSearch || statusFilter!=='all' || kindFilter!=='all' ? 'Clear your search or filters to see more titles.' : 'No matched video files yet. Check the media server connection and library paths in Settings.'}
           </p>
-          {mode==='watchlist'&&<a href="/discover" className="inline-block mt-5 primary-action">Browse Discover</a>}
+          {mode === 'watchlist' && <p className="mt-3 text-sm text-on-surface-variant">Watchlist items stay private to your account.</p>}
         </div>
       ) : layout === 'grid' ? (
         /* Poster Wall Grid */
@@ -218,7 +220,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           : 'bg-black/50 border-white/15 text-on-surface-variant'
                       }`}
                     >
-                      {(item.cardState === 'requestable' && !item.canRequest ? 'Not in Library' : cardLabel[item.cardState])}
+                      {libraryLabel(item)}
                     </span>
 
                     <button
@@ -334,7 +336,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {item.cardState !== 'requestable' && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-success/15 border border-success/30 text-success text-[11px] font-mono">
                           <CheckCircle2 className="w-3 h-3" />
-                          {cardLabel[item.cardState]}
+                          {libraryLabel(item)}
                         </span>
                       )}
                       {item.status === 'downloading' && (
